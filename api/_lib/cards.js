@@ -182,7 +182,7 @@ async function hyundaiBizhub(bizNo) {
     return parseJsonLoose(text);
   };
   const sess = new Session();
-  sess.timeout = 6000;
+  sess.timeout = 2500; // Vercel(해외 리전 포함)에서는 대개 막혀 있어 짧게 기다린 뒤 www로 대체
   let j;
   try {
     j = await call(sess);

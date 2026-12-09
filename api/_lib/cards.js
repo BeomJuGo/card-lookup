@@ -280,6 +280,55 @@ async function hana(bizNo) {
   return done(out);
 }
 
+// ───────────────────────── NH농협카드 ─────────────────────────
+// nhbizcard.nonghyup.com 가맹점번호조회 (HTML 조각 응답, 사업자번호만 필요)
+async function nh(bizNo) {
+  const out = [];
+  for (let page = 1; page <= 10; page++) {
+    const body =
+      page === 1
+        ? { io_cd_sujnbr: bizNo, io_cd_bosjmdnbr: '', bzno: `${bizNo.slice(0, 3)}-${bizNo.slice(3, 5)}-${bizNo.slice(5)}` }
+        : { io_cd_bosjmdnbr: '', io_cd_sujnbr: bizNo, io_cd_rqtpagnbr: String(page) };
+    const res = await fetchWithTimeout('https://nhbizcard.nonghyup.com/imme0001r.act', {
+      method: 'POST',
+      headers: baseHeaders({
+        'Content-Type': FORM,
+        'X-Requested-With': 'XMLHttpRequest',
+        serviceType: 'frag',
+        Origin: 'https://nhbizcard.nonghyup.com',
+        Referer: 'https://nhbizcard.nonghyup.com/imme0.menu',
+      }),
+      body: form(body),
+    });
+    if (!res.ok) throw new Error('농협 응답 ' + res.status);
+    const html = await readText(res);
+    const tbody = (html.match(/<tbody id="tableBody">([\s\S]*?)<\/tbody>/) || [])[1];
+    if (tbody === undefined) {
+      if (page === 1) throw new Error('농협 응답 형식이 바뀌었습니다');
+      break;
+    }
+    const rows = tbody.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || [];
+    let added = 0;
+    for (const r of rows) {
+      const tds = (r.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(stripTags);
+      if (tds.length >= 3 && /\d{6,}/.test(tds[0])) {
+        const st = tds[4] || '';
+        out.push({
+          no: tds[0],
+          name: tds[1],
+          date: tds[2],
+          owner: tds[3],
+          cancelled: /해지|폐업|탈회/.test(st),
+          suspended: /정지/.test(st),
+        });
+        added++;
+      }
+    }
+    if (!added || !/btn-more/.test(html)) break;
+  }
+  return done(out);
+}
+
 // ───────────────────────── KB국민카드 ─────────────────────────
 // biz.kbcard.com 가맹점번호조회(CXERFMGC0009)는 현재 "이용이 제한된 서비스"로 막혀 있음.
 // 페이지 상태만 확인해서 재개되면 알려 준다.
@@ -324,4 +373,5 @@ export const CARDS = {
   woori: { name: '우리', fn: woori },
   hana: { name: '하나', fn: hana },
   shinhan: { name: '신한', fn: shinhan },
+  nh: { name: '농협', fn: nh },
 };

@@ -1,0 +1,277 @@
+// 카드사별 공개 "가맹점번호 조회" 연동
+// 각 함수는 { status, merchants?, message? } 를 반환한다.
+//   status: registered | not_registered | unavailable | error
+//   merchant: { name, no, date(YYYYMMDD 또는 원문), cancelled, owner? }
+import { fetchWithTimeout, Session, UA, readText, parseJsonLoose, form, clean, digits } from './http.js';
+
+const FORM = 'application/x-www-form-urlencoded; charset=UTF-8';
+const baseHeaders = (extra = {}) => ({ 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9', ...extra });
+const done = (merchants) =>
+  merchants.length ? { status: 'registered', merchants: sortMerchants(merchants) } : { status: 'not_registered' };
+
+// 정상 가맹점을 먼저, 그 안에서는 가입일 최신순
+function sortMerchants(list) {
+  const seen = new Set();
+  const uniq = list.filter((m) => (seen.has(m.no) ? false : seen.add(m.no)));
+  return uniq.sort((a, b) => (a.cancelled - b.cancelled) || digits(b.date).localeCompare(digits(a.date)));
+}
+
+const stripTags = (s) => clean(String(s).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'));
+
+// ───────────────────────── BC카드 ─────────────────────────
+// merchant.bccard.com 간편조회 > 가맹점번호 조회 (HTML 조각 응답)
+async function bc(bizNo) {
+  const out = [];
+  let regDate = '';
+  for (let page = 0; page < 10; page++) {
+    const res = await fetchWithTimeout('https://merchant.bccard.com/app/merchant/merchant/StoreListInq', {
+      method: 'POST',
+      headers: baseHeaders({ 'Content-Type': FORM, 'X-Requested-With': 'XMLHttpRequest' }),
+      body: form({ subjNo: bizNo, merNo: '', regDate }),
+    });
+    if (!res.ok) throw new Error('BC 응답 ' + res.status);
+    const html = await readText(res);
+    const items = html.split(/<div class="item">/).slice(1);
+    for (const it of items) {
+      const name = stripTags((it.match(/<p class="text">([\s\S]*?)<\/p>/) || [])[1] || '');
+      const dd = (label) => {
+        const m = it.match(new RegExp('<dt>\\s*' + label + '\\s*</dt>\\s*<dd>([\\s\\S]*?)</dd>'));
+        return m ? stripTags(m[1]) : '';
+      };
+      const no = dd('가맹점번호');
+      const closeDate = dd('해지일자');
+      if (no) out.push({ name, no, date: dd('가입일자'), cancelled: !!digits(closeDate) });
+    }
+    const nextKey = (html.match(/id="nextKey" value="([^"]*)"/) || [])[1] || '';
+    if (items.length < 50 || !nextKey) break;
+    regDate = nextKey;
+  }
+  return done(out);
+}
+
+// ───────────────────────── 롯데카드 ─────────────────────────
+// merchant.lottecard.co.kr 가맹점번호 조회 (JSON 안에 HTML 테이블)
+async function lotte(bizNo) {
+  const out = [];
+  let command = '';
+  for (let page = 0; page < 10; page++) {
+    const res = await fetchWithTimeout('https://merchant.lottecard.co.kr/app/LMSVCFA_V101.lc', {
+      method: 'POST',
+      headers: baseHeaders({ 'Content-Type': FORM, 'X-Requested-With': 'XMLHttpRequest' }),
+      body: form({ rs0Bzno: bizNo, command, search: '' }),
+    });
+    if (!res.ok) throw new Error('롯데 응답 ' + res.status);
+    const j = parseJsonLoose(await readText(res));
+    if (j.Status && j.Status.code !== 0) throw new Error(j.Status.message || '롯데 조회 오류');
+    const content = String(j.Content || '');
+    const rows = content.match(/<tr[^>]*>[\s\S]*?<\/tr>/g) || [];
+    for (const r of rows) {
+      const tds = (r.match(/<td[^>]*>[\s\S]*?<\/td>/g) || []).map(stripTags);
+      if (tds.length >= 4 && /\d/.test(tds[0])) {
+        out.push({ no: tds[0], name: tds[1], date: tds[2], cancelled: tds[3].includes('해지') });
+      }
+    }
+    if (!(j.Param && j.Param.dePcRc === 'Y' && j.Param.psNtKey)) break;
+    command = j.Param.psNtKey;
+  }
+  return done(out);
+}
+
+// ───────────────────────── 삼성카드 ─────────────────────────
+// samsungcard.com 가맹점 번호 조회 (JSON). mrcStc 30=정상, 60=해지
+async function samsung(bizNo) {
+  const out = [];
+  let body = { bzrno: bizNo };
+  let total = 0;
+  for (let page = 0; page < 8; page++) {
+    const res = await fetchWithTimeout('https://www.samsungcard.com/service/SHPMCO0202S02', {
+      method: 'POST',
+      headers: baseHeaders({ 'Content-Type': 'application/json; charset=UTF-8', Accept: 'application/json' }),
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error('삼성 응답 ' + res.status);
+    const j = await res.json();
+    if (j.common && j.common.procsRsDvC && j.common.procsRsDvC !== '0') {
+      throw new Error((j.message && j.message.msgKrnCn) || '삼성 조회 오류');
+    }
+    const grid = j.grid || [];
+    for (const g of grid) {
+      out.push({ name: g.mrcNm || g.mrcSnbdNm, no: g.mrcno, date: g.mrcCntrDt, cancelled: g.mrcStc !== '30', owner: g.dlgpsNm });
+    }
+    total = Number(j.totInqrCt || 0);
+    if (grid.length < 10 || out.length >= total || !j.no1NextKeyCn) break;
+    body = {
+      bzrno: bizNo,
+      crtlPgeNo: j.crtlPgeNo,
+      no1NextKeyCn: j.no1NextKeyCn,
+      no2NextKeyCn: j.no2NextKeyCn,
+      no3NextKeyCn: j.no3NextKeyCn,
+      totInqrCt: j.totInqrCt,
+    };
+  }
+  const r = done(out);
+  if (total > out.length) r.message = `전체 ${total}건 중 ${out.length}건만 표시`;
+  return r;
+}
+
+// ───────────────────────── 현대카드 ─────────────────────────
+// bizhub.hyundaicard.com 가맹점 번호조회 팝업 API.
+// 웹페이지는 키보드보안(NOS) 설치를 요구하지만 API 자체는 단순 POST로 응답한다.
+async function hyundai(bizNo) {
+  const call = async (sess) => {
+    const res = await sess.fetch('https://bizhub.hyundaicard.com/me/csa/im/apiCSAIM1103_01pop.do', {
+      method: 'POST',
+      headers: {
+        'Content-Type': FORM,
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json, text/javascript, */*; q=0.01',
+        Origin: 'https://bizhub.hyundaicard.com',
+        Referer: 'https://bizhub.hyundaicard.com/me/main.do',
+      },
+      body: form({ popCono: bizNo, popCorpjno1: '', popCorpjno2: '' }),
+    });
+    const text = await readText(res);
+    return parseJsonLoose(text);
+  };
+  const sess = new Session();
+  let j;
+  try {
+    j = await call(sess);
+  } catch (e) {
+    // 세션 쿠키가 필요한 경우를 대비해 메인 페이지를 먼저 열고 재시도
+    await sess.fetch('https://bizhub.hyundaicard.com/me/main.do');
+    j = await call(sess);
+  }
+  const to = j && j.bdy && j.bdy.result && j.bdy.result.ha38261001TO;
+  if (!to) {
+    const msg = (j && j.hdr && j.hdr.rsltMsg) || '현대 응답 형식이 바뀌었습니다';
+    throw new Error(msg);
+  }
+  const grid = to.gridpgt1 || [];
+  return done(
+    grid.map((g) => ({
+      name: g.mrchKorNm,
+      no: g.mcno && g.mcno.length > 3 ? `${g.mcno.slice(0, 3)}-${g.mcno.slice(3)}` : g.mcno,
+      date: g.mrchEntrDd,
+      cancelled: false,
+      owner: g.mrchRpteNm,
+    })),
+  );
+}
+
+// ───────────────────────── 우리카드 ─────────────────────────
+// pc.wooricard.com 가맹점번호 조회 (모바일용 D1610 전문: 가입일·상태 포함)
+// MCH_STCD_1: 0 정상, 1 정지, 2 해지
+async function woori(bizNo) {
+  const out = [];
+  let total = 0;
+  for (let page = 1; page <= 10; page++) {
+    const res = await fetchWithTimeout('https://pc.wooricard.com/dcpc/yh1/mcd/mcd14/getListMchNo.pwkjson', {
+      method: 'POST',
+      headers: baseHeaders({ 'Content-Type': 'application/json; charset=UTF-8', 'Proworks-Body': 'Y', Accept: 'application/json' }),
+      body: JSON.stringify({ eaiSendVo: { eaiReqMap: JSON.stringify({ BZNO_10: bizNo, PAGE_NO_3: page }) } }),
+    });
+    if (!res.ok) throw new Error('우리 응답 ' + res.status);
+    const j = await res.json();
+    if (j.elHeader && j.elHeader.resSuc === false) throw new Error('우리 조회 오류 ' + (j.elHeader.resCode || ''));
+    const m = j.eaiResMap || (j.eaiResVo && j.eaiResVo.eaiResMap) || findKey(j, 'eaiResMap') || {};
+    const rows = m.R1610 || [];
+    for (const r of rows) {
+      out.push({
+        name: r.MCH_NM_100,
+        no: r.MCH_NO_9,
+        date: r.OPN_ENT_DT_8,
+        cancelled: r.MCH_STCD_1 === '2',
+        suspended: r.MCH_STCD_1 === '1',
+      });
+    }
+    total = Number(m.TOT_CN_5 || 0);
+    if (!rows.length || out.length >= total) break;
+  }
+  return done(out);
+}
+
+function findKey(obj, key, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return null;
+  if (obj[key]) return obj[key];
+  for (const v of Object.values(obj)) {
+    const r = findKey(v, key, depth + 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+// ───────────────────────── 하나카드 ─────────────────────────
+// hanacard.co.kr 가맹점번호조회 (EUC-KR JSON)
+async function hana(bizNo) {
+  const out = [];
+  let nextKey = '';
+  for (let page = 0; page < 10; page++) {
+    const res = await fetchWithTimeout('https://www.hanacard.co.kr/OMA25000000M.ajax', {
+      method: 'POST',
+      headers: baseHeaders({
+        'Content-Type': 'application/x-www-form-urlencoded;charset=euc-kr',
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json, text/javascript, */*; q=0.01',
+      }),
+      body: form({ BZNO: bizNo, AMM_NEXT_KEY: nextKey }),
+    });
+    if (!res.ok) throw new Error('하나 응답 ' + res.status);
+    const j = parseJsonLoose(await readText(res, 'euc-kr'));
+    const dm = j.dataMap || {};
+    if (dm.RESPONSE_MESSAGE) throw new Error(dm.RESPONSE_MESSAGE);
+    const rows = (dm._BeginLoop_A && dm._BeginLoop_A.data) || [];
+    for (const r of rows) {
+      out.push({ name: r.MC_NM, no: r.MCNO, date: r.CON_DT, cancelled: !!digits(r.RSG_DT) });
+    }
+    if (dm.AMM_EOF_SWITCH !== 'Y' || !dm.AMM_NEXT_KEY) break;
+    nextKey = dm.AMM_NEXT_KEY;
+  }
+  return done(out);
+}
+
+// ───────────────────────── KB국민카드 ─────────────────────────
+// biz.kbcard.com 가맹점번호조회(CXERFMGC0009)는 현재 "이용이 제한된 서비스"로 막혀 있음.
+// 페이지 상태만 확인해서 재개되면 알려 준다.
+async function kb() {
+  try {
+    const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFMGC0009.cms', { headers: baseHeaders() }, 6000);
+    const html = await readText(res);
+    if (/이용이 제한된 서비스|이용이 불가능|class="errorWrap"|CXERCZZC0001/.test(html)) {
+      return {
+        status: 'unavailable',
+        message:
+          'KB국민카드가 홈페이지 가맹점번호 조회를 제한하고 있어요. 고객센터 <a href="tel:15881688">1588-1688</a> 또는 VAN 가맹점 관리 화면에서 확인하세요.',
+      };
+    }
+    return {
+      status: 'unavailable',
+      message:
+        'KB국민카드 조회 페이지가 다시 열린 것으로 보여요. 연동 코드 업데이트가 필요합니다. <a href="https://biz.kbcard.com/CXERFMGC0009.cms" target="_blank" rel="noopener">직접 조회</a>',
+    };
+  } catch (e) {
+    return { status: 'unavailable', message: 'KB국민카드 공개 조회 중단 (1588-1688 문의)' };
+  }
+}
+
+// ───────────────────────── 신한카드 ─────────────────────────
+// 2026-08-04 가맹점 홈페이지가 '마이샵 파트너'로 통합되면서
+// 가맹점번호 조회가 로그인(대표자 본인인증) 전용 메뉴로 바뀜 → 비로그인 조회 불가.
+async function shinhan() {
+  return {
+    status: 'unavailable',
+    message:
+      '신한카드는 2026-08-04부터 가맹점번호 조회가 <a href="https://myshoppartner.shinhancard.com/" target="_blank" rel="noopener">마이샵 파트너</a> 로그인 전용이에요. 1544-7000 또는 VAN 가맹점 관리 화면에서 확인하세요.',
+  };
+}
+
+export const CARDS = {
+  bc: { name: '비씨', fn: bc },
+  lotte: { name: '롯데', fn: lotte },
+  samsung: { name: '삼성', fn: samsung },
+  hyundai: { name: '현대', fn: hyundai },
+  kb: { name: '국민', fn: kb },
+  woori: { name: '우리', fn: woori },
+  hana: { name: '하나', fn: hana },
+  shinhan: { name: '신한', fn: shinhan },
+};

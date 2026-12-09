@@ -117,7 +117,55 @@ async function samsung(bizNo) {
 // ───────────────────────── 현대카드 ─────────────────────────
 // bizhub.hyundaicard.com 가맹점 번호조회 팝업 API.
 // 웹페이지는 키보드보안(NOS) 설치를 요구하지만 API 자체는 단순 POST로 응답한다.
+// bizhub가 해외/데이터센터 IP에서 막히는 경우를 대비해 www.hyundaicard.com 의
+// '홍보물 신청' 가맹점 조회 API(가맹점명·번호만 제공)를 동시에 호출해 대체한다.
 async function hyundai(bizNo) {
+  const viaWww = hyundaiWww(bizNo);
+  viaWww.catch(() => {});
+  try {
+    return await hyundaiBizhub(bizNo);
+  } catch (e1) {
+    try {
+      return await viaWww;
+    } catch (e2) {
+      throw new Error(`현대카드 서버 연결 실패 (${errCode(e1)} / ${errCode(e2)})`);
+    }
+  }
+}
+
+const errCode = (e) => (e && e.cause && (e.cause.code || e.cause.message)) || (e && (e.name === 'AbortError' ? '시간 초과' : e.message)) || String(e);
+
+async function hyundaiWww(bizNo) {
+  const res = await fetchWithTimeout(
+    'https://www.hyundaicard.com/cpu/ug/apiCPUUG4001_0301.hc',
+    {
+      method: 'POST',
+      headers: baseHeaders({
+        'Content-Type': FORM,
+        'X-Requested-With': 'XMLHttpRequest',
+        Accept: 'application/json, text/javascript, */*; q=0.01',
+        Origin: 'https://www.hyundaicard.com',
+        Referer: 'https://www.hyundaicard.com/cpu/ug/CPUUG4001_03.hc',
+      }),
+      body: form({ brno: bizNo }),
+    },
+    9000,
+  );
+  const j = parseJsonLoose(await readText(res));
+  const b = j && j.bdy;
+  if (!b || !Array.isArray(b.mrchList)) throw new Error((j && j.hdr && j.hdr.rsltMsg) || '현대(www) 응답 형식 오류');
+  // 이 API는 '정상' 가맹점만 돌려준다 (해지 제외, 가입일 없음)
+  return done(
+    b.mrchList.map((g) => ({
+      name: g.mrchKorNm,
+      no: g.mcno && g.mcno.length > 3 ? `${g.mcno.slice(0, 3)}-${g.mcno.slice(3)}` : g.mcno,
+      date: '',
+      cancelled: false,
+    })),
+  );
+}
+
+async function hyundaiBizhub(bizNo) {
   const call = async (sess) => {
     const res = await sess.fetch('https://bizhub.hyundaicard.com/me/csa/im/apiCSAIM1103_01pop.do', {
       method: 'POST',
@@ -134,10 +182,12 @@ async function hyundai(bizNo) {
     return parseJsonLoose(text);
   };
   const sess = new Session();
+  sess.timeout = 6000;
   let j;
   try {
     j = await call(sess);
   } catch (e) {
+    if (e && (e.name === 'AbortError' || e.cause)) throw e; // 네트워크 차단이면 재시도하지 않음
     // 세션 쿠키가 필요한 경우를 대비해 메인 페이지를 먼저 열고 재시도
     await sess.fetch('https://bizhub.hyundaicard.com/me/main.do');
     j = await call(sess);

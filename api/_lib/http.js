@@ -20,7 +20,7 @@ export class Session {
   async fetch(url, opts = {}) {
     const headers = { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9', ...(opts.headers || {}) };
     if (this.cookies.size) headers.Cookie = this.cookieHeader();
-    let res = await fetchWithTimeout(url, { ...opts, headers, redirect: 'manual' });
+    let res = await fetchWithTimeout(url, { ...opts, headers, redirect: 'manual' }, this.timeout);
     this.store(res);
     // 수동 리다이렉트 (쿠키 유지)
     let hops = 0;
@@ -28,7 +28,7 @@ export class Session {
       const loc = new URL(res.headers.get('location'), url).toString();
       const h = { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9' };
       if (this.cookies.size) h.Cookie = this.cookieHeader();
-      res = await fetchWithTimeout(loc, { headers: h, redirect: 'manual' });
+      res = await fetchWithTimeout(loc, { headers: h, redirect: 'manual' }, this.timeout);
       this.store(res);
       url = loc;
       hops++;
@@ -37,7 +37,8 @@ export class Session {
   }
 }
 
-export async function fetchWithTimeout(url, opts = {}, ms = 12000) {
+export async function fetchWithTimeout(url, opts = {}, ms) {
+  ms = ms || 12000;
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
   try {

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>카드사 가맹점 조회</title>
+<meta name="description" content="사업자번호로 카드사 가맹점 등록 여부와 가맹점번호를 한 번에 확인합니다." />
+<style>
+  :root {
+    --bg: #f7f8fa; --fg: #111827; --muted: #6b7280; --border: #e5e7eb;
+    --ok-bg: #f0fdf4; --ok-bd: #bbf7d0; --wait-bg: #fefce8; --wait-bd: #fde68a;
+    --err-bg: #fef2f2; --err-bd: #fecaca; --primary: #1d4ed8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, -apple-system, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 48px 16px 64px; }
+  header { text-align: center; margin-bottom: 32px; }
+  h1 { font-size: 32px; margin: 0 0 8px; letter-spacing: -0.5px; }
+  header p { margin: 0; color: #4b5563; font-size: 16px; }
+  form { display: flex; gap: 8px; margin-bottom: 24px; }
+  input { flex: 1; font-size: 17px; padding: 13px 16px; border: 1px solid #d1d5db; border-radius: 10px; background: #fff; outline: none; }
+  input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(29,78,216,.15); }
+  button { font-size: 17px; font-weight: 700; padding: 0 24px; border: 0; border-radius: 10px; background: var(--primary); color: #fff; cursor: pointer; }
+  button:disabled { background: #8aa6e8; cursor: default; }
+  .large { margin: -8px 0 16px; padding: 10px 14px; border-radius: 10px; background: #eef2ff; color: #3730a3; font-size: 14px; display: none; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 480px) { .grid { grid-template-columns: 1fr; } h1 { font-size: 26px; } }
+  .card { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-height: 88px; }
+  .card.loading { background: var(--wait-bg); border-color: var(--wait-bd); }
+  .card.registered { background: var(--ok-bg); border-color: var(--ok-bd); }
+  .card.error { background: var(--err-bg); border-color: var(--err-bd); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .card-head h3 { margin: 0; font-size: 17px; }
+  .icon { font-size: 20px; line-height: 1; }
+  .status { color: var(--muted); font-size: 15px; }
+  .note { color: #9ca3af; font-size: 12.5px; margin-top: 4px; line-height: 1.45; }
+  .note a { color: #6b7280; }
+  .m { margin-top: 8px; }
+  .m:first-child { margin-top: 0; }
+  .m .name { font-weight: 700; font-size: 15px; }
+  .m .line { font-size: 13px; color: #4b5563; }
+  .m.cancelled { opacity: .55; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #fee2e2; color: #b91c1c; margin-left: 4px; vertical-align: 1px; }
+  .no { font-variant-numeric: tabular-nums; cursor: copy; }
+  .no:hover { text-decoration: underline; }
+  .foot { text-align: right; color: var(--muted); font-size: 14px; margin-top: 16px; min-height: 20px; }
+  .more { margin-top: 8px; font-size: 13px; color: var(--primary); background: none; padding: 0; font-weight: 600; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>카드사 가맹점 등록 조회</h1>
+    <p>사업자번호로 8개 카드사 가맹점 등록 여부를 한 번에 확인합니다.</p>
+  </header>
+
+  <form id="f" autocomplete="off">
+    <input id="bizNo" inputmode="numeric" placeholder="사업자번호 10자리" aria-label="사업자번호" maxlength="12" />
+    <button id="btn" type="submit">조회</button>
+  </form>
+
+  <div id="large" class="large"></div>
+  <div id="grid" class="grid"></div>
+  <div id="foot" class="foot"></div>
+</main>
+<div id="toast" class="toast"></div>
+
+<script>
+const CARDS = [
+  { id: 'bc', name: '비씨카드' },
+  { id: 'lotte', name: '롯데카드' },
+  { id: 'samsung', name: '삼성카드' },
+  { id: 'hyundai', name: '현대카드' },
+  { id: 'kb', name: '국민카드' },
+  { id: 'woori', name: '우리카드' },
+  { id: 'hana', name: '하나카드' },
+  { id: 'shinhan', name: '신한카드' },
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDate = (d) => {
+  const s = String(d || '').replace(/[^0-9]/g, '');
+  return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}` : (d || '');
+};
+
+function renderEmpty() {
+  $('grid').innerHTML = CARDS.map((c) => `
+    <div class="card" id="card-${c.id}">
+      <div class="card-head"><h3>${c.name}</h3><span class="icon"></span></div>
+      <div class="body"><div class="status">사업자번호를 입력하세요</div></div>
+    </div>`).join('');
+}
+
+function setCard(id, state, html, icon) {
+  const el = $('card-' + id);
+  el.className = 'card ' + state;
+  el.querySelector('.icon').textContent = icon;
+  el.querySelector('.body').innerHTML = html;
+}
+
+function renderResult(id, r) {
+  if (r.status === 'registered') {
+    const list = r.merchants || [];
+    const LIMIT = 5;
+    const row = (m) => `
+      <div class="m${m.cancelled ? ' cancelled' : ''}">
+        <div class="name">${esc(m.name)}${m.cancelled ? '<span class="tag">해지</span>' : ''}${m.suspended ? '<span class="tag">정지</span>' : ''}</div>
+        <div class="line">가맹점번호: <span class="no" title="클릭해서 복사" data-no="${esc(m.no)}">${esc(m.no)}</span></div>
+        ${m.date ? `<div class="line">가입: ${esc(fmtDate(m.date))}</div>` : ''}
+        ${m.owner ? `<div class="line">대표자: ${esc(m.owner)}</div>` : ''}
+      </div>`;
+    let html = list.slice(0, LIMIT).map(row).join('');
+    if (list.length > LIMIT) {
+      html += `<div class="rest" hidden>${list.slice(LIMIT).map(row).join('')}</div>
+               <button type="button" class="more">+ ${list.length - LIMIT}건 더 보기</button>`;
+    }
+    if (r.message) html += `<div class="note">${esc(r.message)}</div>`;
+    setCard(id, 'registered', html, '✅');
+  } else if (r.status === 'not_registered') {
+    setCard(id, '', '<div class="status">미등록</div>', '❌');
+  } else if (r.status === 'unavailable') {
+    setCard(id, '', `<div class="status">조회 불가</div><div class="note">${r.message || ''}</div>`, '➖');
+  } else {
+    setCard(id, 'error', `<div class="status">조회 실패</div><div class="note">${esc(r.message || '잠시 후 다시 시도해 주세요')}</div>`, '⚠️');
+  }
+}
+
+async function lookupCard(id, bizNo) {
+  try {
+    const res = await fetch(`/api/lookup?card=${id}&bizNo=${bizNo}`);
+    const r = await res.json();
+    renderResult(id, r);
+  } catch (e) {
+    renderResult(id, { status: 'error', message: '네트워크 오류' });
+  }
+}
+
+async function checkLarge(bizNo) {
+  const el = $('large');
+  el.style.display = 'none';
+  try {
+    const r = await (await fetch(`/api/large-merchant?bizNo=${bizNo}`)).json();
+    if (r.isLargeMerchant) {
+      el.textContent = `여신협 대형가맹점 등록 상호: ${r.name}`;
+      el.style.display = 'block';
+    }
+  } catch (e) { /* 무시 */ }
+}
+
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const bizNo = $('bizNo').value.replace(/[^0-9]/g, '');
+  if (bizNo.length !== 10) { toast('사업자번호 10자리를 입력해 주세요'); return; }
+  $('bizNo').value = bizNo;
+  const btn = $('btn');
+  btn.disabled = true; btn.textContent = '조회 중...';
+  $('foot').textContent = '';
+  CARDS.forEach((c) => setCard(c.id, 'loading', '<div class="status">조회 중...</div>', '⏳'));
+  const t0 = performance.now();
+  await Promise.all([checkLarge(bizNo), ...CARDS.map((c) => lookupCard(c.id, bizNo))]);
+  $('foot').textContent = `조회 완료 — ${((performance.now() - t0) / 1000).toFixed(1)}초`;
+  btn.disabled = false; btn.textContent = '조회';
+  history.replaceState(null, '', '?bizNo=' + bizNo);
+});
+
+$('grid').addEventListener('click', (e) => {
+  const no = e.target.closest('.no');
+  if (no) { navigator.clipboard?.writeText(no.dataset.no.replace(/-/g, '')); toast('가맹점번호를 복사했어요'); return; }
+  const more = e.target.closest('.more');
+  if (more) { more.previousElementSibling.hidden = false; more.remove(); }
+});
+
+let tt;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1500);
+}
+
+renderEmpty();
+const q = new URLSearchParams(location.search).get('bizNo');
+if (q) { $('bizNo').value = q; $('f').requestSubmit(); }
+</script>
+</body>
+</html>

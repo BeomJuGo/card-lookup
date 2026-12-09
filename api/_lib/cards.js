@@ -330,27 +330,36 @@ async function nh(bizNo) {
 }
 
 // ───────────────────────── KB국민카드 ─────────────────────────
-// biz.kbcard.com 가맹점번호조회(CXERFMGC0009)는 현재 "이용이 제한된 서비스"로 막혀 있음.
-// 페이지 상태만 확인해서 재개되면 알려 준다.
-async function kb() {
-  try {
-    const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFMGC0009.cms', { headers: baseHeaders() }, 6000);
-    const html = await readText(res);
-    if (/이용이 제한된 서비스|이용이 불가능|class="errorWrap"|CXERCZZC0001/.test(html)) {
-      return {
-        status: 'unavailable',
-        message:
-          'KB국민카드가 홈페이지 가맹점번호 조회를 제한하고 있어요. 고객센터 <a href="tel:15881688">1588-1688</a> 또는 VAN 가맹점 관리 화면에서 확인하세요.',
-      };
-    }
+// 가맹점번호조회 메뉴(CXERFMGC0009)는 "이용이 제한된 서비스"로 막혀 있지만,
+// 이메일신용판매 내역서신청(CXERFMGC0010) 화면의 [가맹점번호조회] 팝업(CXERFCMC0001)은
+// 로그인 없이 사업자번호로 가맹점명·가맹점번호를 돌려준다 (EUC-KR HTML 조각).
+async function kb(bizNo) {
+  const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFCMC0001.cms?mainCC=a&isNoFrame=Y', {
+    method: 'POST',
+    headers: baseHeaders({
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'X-Requested-With': 'XMLHttpRequest',
+      Referer: 'https://biz.kbcard.com/CXERFMGC0010.cms',
+    }),
+    body: form({ BIZID: bizNo, BIZID1: bizNo.slice(0, 3), BIZID2: bizNo.slice(3, 5), BIZID3: bizNo.slice(5) }),
+  });
+  const html = await readText(res, 'euc-kr');
+  if (!/class="tblH"|id="sessionFL"|popMbrmchNumberSet/.test(html)) {
     return {
-      status: 'unavailable',
-      message:
-        'KB국민카드 조회 페이지가 다시 열린 것으로 보여요. 연동 코드 업데이트가 필요합니다. <a href="https://biz.kbcard.com/CXERFMGC0009.cms" target="_blank" rel="noopener">직접 조회</a>',
+      status: 'error',
+      message: 'KB국민카드 응답 형식이 바뀌었어요. <a href="https://biz.kbcard.com/CXERFMGC0010.cms" target="_blank" rel="noopener">직접 조회</a> (가맹점번호 옆 [가맹점번호조회] 버튼)',
     };
-  } catch (e) {
-    return { status: 'unavailable', message: 'KB국민카드 공개 조회 중단 (1588-1688 문의)' };
   }
+  const out = [];
+  const rowRe = /<tr>([\s\S]*?)<\/tr>/g;
+  let m;
+  while ((m = rowRe.exec(html))) {
+    const no = (m[1].match(/popMbrmchNumberSet\('(\d+)'\)/) || [])[1];
+    if (!no) continue;
+    const tds = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => stripTags(x[1]));
+    out.push({ name: tds[1] || '', no, date: '', cancelled: false });
+  }
+  return done(out);
 }
 
 // ───────────────────────── 신한카드 ─────────────────────────

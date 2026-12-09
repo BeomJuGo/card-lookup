@@ -5,11 +5,7 @@
   "description": "사업자번호로 카드사 가맹점 등록 여부와 가맹점번호를 한 번에 조회",
   "type": "module",
   "engines": {
-    "node": "24.x"
-  },
-  "dependencies": {
-    "@sparticuz/chromium": "158.0.1",
-    "puppeteer-core": "26.0.0"
+    "node": ">=20"
   }
 }
 

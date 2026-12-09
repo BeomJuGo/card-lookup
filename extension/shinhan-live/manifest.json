@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "card-lookup 신한 실시간 연결",
+  "version": "1.0.0",
+  "description": "card-lookup에서 사업자번호만으로 신한카드 가맹점번호를 실시간 조회 (내 마이샵 파트너 계정, 네이버 자동 재로그인)",
+  "permissions": [
+    "alarms",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://myshoppartner.shinhancard.com/*",
+    "https://nid.naver.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://card-lookup-theta.vercel.app/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

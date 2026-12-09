@@ -49,6 +49,7 @@
   .more { margin-top: 8px; font-size: 13px; color: var(--primary); background: none; padding: 0; font-weight: 600; }
   .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #111827; color: #fff; padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: .92; }
+  .sh-open {padding:8px 11px;font-size:14px;margin-top:8px}.sh-guide,.sh-caption {font-size:13px;line-height:1.45;color:#475569}.sh-caption{display:block;margin-top:4px}.sh-sub {font-size:13px;padding:7px 10px;margin-top:6px;background:#334155}.card details {font-size:13px}.card summary {cursor:pointer;color:#1d4ed8}.card #sh-merchant{width:100%;margin-top:6px;font-size:14px;padding:8px}
 </style>
 </head>
 <body>
@@ -130,7 +131,43 @@ function renderResult(id, r) {
   }
 }
 
+
+// Shinhan: account and session remain on the card issuer's website.
+const shPage = 'https://myshoppartner.shinhancard.com/bfm/BFMFM502N/BFMFM50201R01.shc';
+const shEntries = new Map(); let shBiz = '', shRequested = '';
+function shNumber(raw) {
+  const s = String(raw ?? '').trim();
+  return /^[0-9 -]+$/.test(s) && /^\d{10}$/.test(s.replace(/[ -]/g,'')) ? s.replace(/[ -]/g,'') : '';
+}
+function shAdd(biz,no,source) {
+  if (biz !== shBiz || !/^\d{10}$/.test(biz) || !shNumber(no) || shNumber(no)===biz) return false;
+  if (!shEntries.has(biz)) shEntries.set(biz,new Map());
+  shEntries.get(biz).set(shNumber(no),source);
+  shDraw(biz); return true;
+}
+function shDraw(biz) {
+  shBiz=biz;
+  const linked=document.documentElement.dataset.shinhanLocal==='ready';
+  const rows=Array.from(shEntries.get(biz)||[]);
+  const list=rows.map(([no,source])=>'<div class="m"><div class="line">가맹점번호: <strong class="no" data-no="'+esc(no)+'">'+esc(no)+'</strong></div><div class="sh-caption">'+esc(source)+'</div></div>').join('');
+  const lbl=linked?'공식 조회 열기 · 확장 연결됨':'신한 공식 조회 열기';
+  setCard('shinhan','',list+'<div class="sh-caption">사업자번호 '+esc(biz)+'</div><button type="button" id="shinhan-local-start" class="sh-open" data-biz="'+esc(biz)+'">'+lbl+'</button><p class="sh-guide">'+(linked?'신한에서 로그인 후 조회하세요. 결과의 가맹점번호를 선택해 우클릭하면 이 칸에 표시할 수 있어요.':'사업자번호를 복사하고 마이샵 파트너를 엽니다. 로그인 후 조회하고 결과 번호를 아래에 붙여넣으세요.')+'</p><details><summary>조회한 가맹점번호 직접 반영</summary><label class="sh-caption" for="sh-merchant">이 사업장의 신한 가맹점번호 (10자리)</label><input id="sh-merchant" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="앞자리 0 포함"><button type="button" id="sh-accept" class="sh-sub">이 탭에 표시</button></details>'+(rows.length?'<div class="sh-caption">이 탭에서만 보관 · 새로고침하면 지워져요.</div><button class="sh-sub" type="button" id="sh-forget">이 매장 결과 지우기</button>':''),'');
+  $('shinhan-local-start').addEventListener('click',e=>{
+    if(!e.isTrusted)return;
+    shRequested=biz;
+    if(document.documentElement.dataset.shinhanLocal!=='ready')window.open(shPage,'_blank','noopener,noreferrer');
+    if(navigator.clipboard)navigator.clipboard.writeText(biz).then(()=>toast('사업자번호를 복사했어요'),()=>toast('복사가 허용되지 않았어요. 화면의 사업자번호를 사용하세요.'));
+  });
+  $('sh-accept').addEventListener('click',()=>{const no=shNumber($('sh-merchant').value);if(!shAdd(biz,no,'직접 입력 · 자동 검증 아님'))toast('사업자번호가 아닌 신한 가맹점번호 10자리를 입력하세요');});
+  $('sh-forget')?.addEventListener('click',()=>{shEntries.delete(biz);shDraw(biz);});
+}
+document.addEventListener('shinhan-local-result',e=>{
+  const d=e.detail||{};if(document.documentElement.dataset.shinhanLocal!=='ready'||!shRequested||d.bizNo!==shRequested)return;
+  if(shAdd(d.bizNo,d.no,'신한 공식 화면에서 사용자가 선택'))toast('선택한 신한 가맹점번호가 표시됐어요');
+});
+
 async function lookupCard(id, bizNo) {
+  if (id === 'shinhan') { shRequested=''; shDraw(bizNo); return; }
   try {
     const res = await fetch(`/api/lookup?card=${id}&bizNo=${bizNo}`);
     const r = await res.json();

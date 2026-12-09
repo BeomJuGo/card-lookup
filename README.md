@@ -2,7 +2,7 @@
 
 배포 주소: https://card-lookup-theta.vercel.app
 
-사업자번호 10자리를 넣으면 8개 카드사(비씨·롯데·삼성·현대·국민·우리·하나·신한)의 가맹점 등록 여부와 가맹점번호를 한 번에 보여 줍니다.
+사업자번호 10자리를 넣으면 9개 카드사(비씨·롯데·삼성·현대·국민·우리·하나·신한·농협)의 가맹점 등록 여부와 가맹점번호를 한 번에 보여 줍니다.
 
 ## 동작 방식
 
@@ -16,6 +16,7 @@
 | 현대 | `POST bizhub.hyundaicard.com/me/csa/im/apiCSAIM1103_01pop.do` (JSON) | 정상 (웹은 키보드보안 설치를 요구하지만 API는 단순 POST로 응답) |
 | 우리 | `POST pc.wooricard.com/dcpc/yh1/mcd/mcd14/getListMchNo.pwkjson` (`Proworks-Body: Y`) | 정상, 정지/해지 표시 |
 | 하나 | `POST www.hanacard.co.kr/OMA25000000M.ajax` (EUC-KR JSON) | 정상 |
+| 농협 | `POST nhbizcard.nonghyup.com/imme0001r.act` (HTML, 사업자번호만 필요) | 정상, 대표자·상태 표시 |
 | 국민 | `biz.kbcard.com/CXERFMGC0009.cms` | **조회 불가**: KB가 "이용이 제한된 서비스"로 막아 둠 (모바일 조회도 UFRW9999 오류) |
 | 신한 | (구) `shinhancard.com/hpe/HPEINFON/mchtNA01List.shc` | **조회 불가**: 2026-08-04 가맹점 홈페이지가 마이샵 파트너로 통합되며 가맹점번호 조회가 로그인 전용으로 바뀜 |
 
@@ -30,8 +31,8 @@
 
 ## API
 
-- `GET /api/lookup?bizNo=1234567890&card=bc` : 카드사 1곳 (card: bc, lotte, samsung, hyundai, kb, woori, hana, shinhan)
-- `GET /api/lookup?bizNo=1234567890` : 8곳 전체
+- `GET /api/lookup?bizNo=1234567890&card=bc` : 카드사 1곳 (card: bc, lotte, samsung, hyundai, kb, woori, hana, shinhan, nh)
+- `GET /api/lookup?bizNo=1234567890` : 9곳 전체
 - `GET /api/large-merchant?bizNo=1234567890` : 여신협 대형가맹점 여부
 
 응답 예: `{ "card": "비씨", "status": "registered", "merchants": [{ "name": "...", "no": "739203370", "date": "2024.09.02", "cancelled": false }] }`

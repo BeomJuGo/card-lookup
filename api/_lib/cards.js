@@ -332,9 +332,12 @@ async function nh(bizNo) {
 // ───────────────────────── KB국민카드 ─────────────────────────
 // 1순위: 가맹점번호조회(CXERFMGC0009). 2026-12 기준 다시 열림. 로그인 없이 가맹점번호·가맹점명·가입승인일·해지일·소재지를 준다.
 // 2순위: 막히면 이메일신용판매 내역서신청(CXERFMGC0010)의 [가맹점번호조회] 팝업(CXERFCMC0001). 가맹점명·번호만 준다.
-async function kbMain(bizNo) {
+async function kbMain(bizNo, why) {
+  // 조회 화면을 먼저 열어 세션 쿠키를 받은 뒤 조회해야 결과가 온다
+  const s = new Session();
+  await s.fetch('https://biz.kbcard.com/CXERFMGC0009.cms', { headers: { Accept: 'text/html' } });
   const getPage = async (page) => {
-    const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFMGC0009.cms?mainCC=a&isNoFrame=Y', {
+    const res = await s.fetch('https://biz.kbcard.com/CXERFMGC0009.cms?mainCC=a&isNoFrame=Y', {
       method: 'POST',
       headers: baseHeaders({
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -358,11 +361,11 @@ async function kbMain(bizNo) {
     return rows;
   };
   const first = await getPage(1);
-  if (!/class="tblH"/.test(first)) return null; // 막힘 또는 형식 변경 → 대체 경로
+  if (!/class="tblH"/.test(first)) { why.reason = stripTags(first).slice(0, 80) || '빈 응답'; return null; } // 막힘 또는 형식 변경 → 대체 경로
   const total = Number((first.match(/<strong>\s*(\d+)\s*<\/strong>\s*건/) || first.match(/<strong>\s*(\d+)\s*<\/strong>/) || [])[1] || 0);
   const out = parse(first);
   const pages = Math.ceil(total / 10);
-  if (pages > 15) return null; // 너무 많으면 한 번에 다 주는 대체 경로 사용 (가입일 없음)
+  if (pages > 15) { why.reason = '총 ' + total + '건이라 전체 목록 경로 사용'; return null; } // 너무 많으면 한 번에 다 주는 대체 경로 사용 (가입일 없음)
   for (let p = 2; p <= pages; p += 5) {
     const batch = [];
     for (let q = p; q < p + 5 && q <= pages; q++) batch.push(getPage(q));
@@ -395,10 +398,15 @@ async function kbPopup(bizNo) {
 
 async function kb(bizNo) {
   let list = null;
-  try { list = await kbMain(bizNo); } catch (e) { list = null; }
+  const why = {};
+  try { list = await kbMain(bizNo, why); } catch (e) { why.reason = String((e && e.message) || e); }
   if (list) return done(list);
   list = await kbPopup(bizNo);
-  if (list) return done(list);
+  if (list) {
+    const r = done(list);
+    if (r.status === 'registered') r.message = '가입일·해지일 없이 가맹점번호만 표시' + (why.reason ? ' (' + why.reason + ')' : '');
+    return r;
+  }
   return {
     status: 'error',
     message: 'KB국민카드 응답 형식이 바뀌었어요. <a href="https://biz.kbcard.com/CXERFMGC0009.cms" target="_blank" rel="noopener">직접 조회</a>',

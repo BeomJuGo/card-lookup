@@ -119,6 +119,7 @@ function renderResult(id, r) {
         ${m.owner ? `<div class="line">대표자: ${esc(m.owner)}</div>` : ''}
         ${m.cancelDate ? `<div class="line">해지: ${esc(fmtDate(m.cancelDate))}</div>` : ''}
         ${m.kind ? `<div class="line">구분: ${esc(m.kind)}</div>` : ''}
+        ${m.address ? `<div class="line">소재지: ${esc(m.address)}</div>` : ''}
       </div>`;
     let html = list.slice(0, LIMIT).map(row).join('');
     if (list.length > LIMIT) {

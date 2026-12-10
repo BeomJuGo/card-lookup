@@ -330,10 +330,48 @@ async function nh(bizNo) {
 }
 
 // ───────────────────────── KB국민카드 ─────────────────────────
-// 가맹점번호조회 메뉴(CXERFMGC0009)는 "이용이 제한된 서비스"로 막혀 있지만,
-// 이메일신용판매 내역서신청(CXERFMGC0010) 화면의 [가맹점번호조회] 팝업(CXERFCMC0001)은
-// 로그인 없이 사업자번호로 가맹점명·가맹점번호를 돌려준다 (EUC-KR HTML 조각).
-async function kb(bizNo) {
+// 1순위: 가맹점번호조회(CXERFMGC0009). 2026-12 기준 다시 열림. 로그인 없이 가맹점번호·가맹점명·가입승인일·해지일·소재지를 준다.
+// 2순위: 막히면 이메일신용판매 내역서신청(CXERFMGC0010)의 [가맹점번호조회] 팝업(CXERFCMC0001). 가맹점명·번호만 준다.
+async function kbMain(bizNo) {
+  const getPage = async (page) => {
+    const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFMGC0009.cms?mainCC=a&isNoFrame=Y', {
+      method: 'POST',
+      headers: baseHeaders({
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: 'https://biz.kbcard.com/CXERFMGC0009.cms',
+      }),
+      body: form({ pageCount: String(page), 사업자번호: bizNo, 사업자번호1: bizNo.slice(0, 3), 사업자번호2: bizNo.slice(3, 5), 사업자번호3: bizNo.slice(5) }),
+    });
+    return readText(res, 'euc-kr');
+  };
+  const parse = (html) => {
+    const body = (html.match(/<tbody>([\s\S]*?)<\/tbody>/) || [])[1] || '';
+    const rows = [];
+    for (const m of body.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
+      const tds = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => stripTags(x[1]));
+      const no = (tds[0] || '').replace(/[^0-9]/g, '');
+      if (!no) continue;
+      const cancelDate = (tds[3] || '').trim();
+      rows.push({ name: tds[1] || '', no, date: tds[2] || '', cancelled: !!cancelDate, cancelDate, address: tds[4] || '' });
+    }
+    return rows;
+  };
+  const first = await getPage(1);
+  if (!/class="tblH"/.test(first)) return null; // 막힘 또는 형식 변경 → 대체 경로
+  const total = Number((first.match(/<strong>\s*(\d+)\s*<\/strong>\s*건/) || first.match(/<strong>\s*(\d+)\s*<\/strong>/) || [])[1] || 0);
+  const out = parse(first);
+  const pages = Math.ceil(total / 10);
+  if (pages > 15) return null; // 너무 많으면 한 번에 다 주는 대체 경로 사용 (가입일 없음)
+  for (let p = 2; p <= pages; p += 5) {
+    const batch = [];
+    for (let q = p; q < p + 5 && q <= pages; q++) batch.push(getPage(q));
+    for (const html of await Promise.all(batch)) out.push(...parse(html));
+  }
+  return out;
+}
+
+async function kbPopup(bizNo) {
   const res = await fetchWithTimeout('https://biz.kbcard.com/CXERFCMC0001.cms?mainCC=a&isNoFrame=Y', {
     method: 'POST',
     headers: baseHeaders({
@@ -344,22 +382,27 @@ async function kb(bizNo) {
     body: form({ BIZID: bizNo, BIZID1: bizNo.slice(0, 3), BIZID2: bizNo.slice(3, 5), BIZID3: bizNo.slice(5) }),
   });
   const html = await readText(res, 'euc-kr');
-  if (!/class="tblH"|id="sessionFL"|popMbrmchNumberSet/.test(html)) {
-    return {
-      status: 'error',
-      message: 'KB국민카드 응답 형식이 바뀌었어요. <a href="https://biz.kbcard.com/CXERFMGC0010.cms" target="_blank" rel="noopener">직접 조회</a> (가맹점번호 옆 [가맹점번호조회] 버튼)',
-    };
-  }
+  if (!/class="tblH"|id="sessionFL"|popMbrmchNumberSet/.test(html)) return null;
   const out = [];
-  const rowRe = /<tr>([\s\S]*?)<\/tr>/g;
-  let m;
-  while ((m = rowRe.exec(html))) {
+  for (const m of html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)) {
     const no = (m[1].match(/popMbrmchNumberSet\('(\d+)'\)/) || [])[1];
     if (!no) continue;
     const tds = [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => stripTags(x[1]));
     out.push({ name: tds[1] || '', no, date: '', cancelled: false });
   }
-  return done(out);
+  return out;
+}
+
+async function kb(bizNo) {
+  let list = null;
+  try { list = await kbMain(bizNo); } catch (e) { list = null; }
+  if (list) return done(list);
+  list = await kbPopup(bizNo);
+  if (list) return done(list);
+  return {
+    status: 'error',
+    message: 'KB국민카드 응답 형식이 바뀌었어요. <a href="https://biz.kbcard.com/CXERFMGC0009.cms" target="_blank" rel="noopener">직접 조회</a>',
+  };
 }
 
 // ───────────────────────── 신한카드 ─────────────────────────

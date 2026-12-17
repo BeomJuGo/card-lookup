@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "card-lookup 신한 실시간 연결",
-  "version": "1.0.0",
-  "description": "card-lookup에서 사업자번호만으로 신한카드 가맹점번호를 실시간 조회 (내 마이샵 파트너 계정, 네이버 자동 재로그인)",
+  "name": "card-lookup 신한·현대 연결",
+  "version": "1.1.0",
+  "description": "card-lookup에서 신한 가맹점번호 실시간 조회와 현대카드 가입일 표시 (이 PC에서 직접 조회)",
   "permissions": [
     "alarms",
     "scripting",
@@ -10,7 +10,8 @@
   ],
   "host_permissions": [
     "https://myshoppartner.shinhancard.com/*",
-    "https://nid.naver.com/*"
+    "https://nid.naver.com/*",
+    "https://bizhub.hyundaicard.com/*"
   ],
   "background": {
     "service_worker": "background.js"

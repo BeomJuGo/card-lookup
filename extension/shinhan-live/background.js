@@ -153,3 +153,35 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   const { lastUse = 0 } = await chrome.storage.local.get('lastUse');
   if (Date.now() - lastUse < 3 * 60 * 60 * 1000) await isLoggedIn();
 });
+
+// 현대카드 가입일: bizhub는 클라우드 서버 접속을 막아서, 이 PC에서 직접 조회한다 (로그인 불필요)
+async function hyundaiLookup(bizNo) {
+  const r = await fetch('https://bizhub.hyundaicard.com/me/csa/im/apiCSAIM1103_01pop.do', {
+    method: 'POST', cache: 'no-store', credentials: 'omit',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json, text/javascript, */*; q=0.01' },
+    body: 'popCono=' + bizNo + '&popCorpjno1=&popCorpjno2=',
+    signal: AbortSignal.timeout(10000),
+  });
+  const t = (await r.text()).trim();
+  let j = null; try { j = JSON.parse(t.slice(Math.max(0, t.search(/[\[{]/)))); } catch (e) {}
+  const to = j && j.bdy && j.bdy.result && j.bdy.result.ha38261001TO;
+  if (!to) return { status: 'error', message: (j && j.hdr && j.hdr.rsltMsg) || '현대 bizhub 응답 형식이 바뀌었어요 (HTTP ' + r.status + ')' };
+  const grid = Array.isArray(to.gridpgt1) ? to.gridpgt1 : [];
+  if (!grid.length) return { status: 'not_registered' };
+  const merchants = grid.map((g) => ({
+    name: String(g.mrchKorNm || ''),
+    no: g.mcno && g.mcno.length > 3 ? g.mcno.slice(0, 3) + '-' + g.mcno.slice(3) : String(g.mcno || ''),
+    date: String(g.mrchEntrDd || ''),
+    cancelled: false,
+    owner: String(g.mrchRpteNm || ''),
+  }));
+  merchants.sort((a, b) => b.date.localeCompare(a.date));
+  return { status: 'registered', merchants };
+}
+
+chrome.runtime.onMessage.addListener((m, s, reply) => {
+  if (!m || m.kind !== 'hyundai' || !/^\d{10}$/.test(String(m.bizNo || ''))) return false;
+  if (!s.url || new URL(s.url).origin !== 'https://card-lookup-theta.vercel.app') return false;
+  hyundaiLookup(m.bizNo).then(reply, (e) => reply({ status: 'error', message: '현대 bizhub 조회 실패: ' + ((e && e.message) || e) }));
+  return true;
+});

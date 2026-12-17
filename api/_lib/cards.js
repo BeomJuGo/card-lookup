@@ -122,14 +122,19 @@ async function samsung(bizNo) {
 async function hyundai(bizNo) {
   const viaWww = hyundaiWww(bizNo);
   viaWww.catch(() => {});
+  let e1;
   try {
     return await hyundaiBizhub(bizNo);
-  } catch (e1) {
-    try {
-      return await viaWww;
-    } catch (e2) {
-      throw new Error(`현대카드 서버 연결 실패 (${errCode(e1)} / ${errCode(e2)})`);
-    }
+  } catch (e) {
+    e1 = e;
+  }
+  try {
+    const r = await viaWww;
+    // www 경로는 가입일을 주지 않는다 → 이유를 함께 표시
+    if (r.status === 'registered') r.message = `가입일 미표시: 현대 bizhub 조회 실패 (${errCode(e1)})`;
+    return r;
+  } catch (e2) {
+    throw new Error(`현대카드 서버 연결 실패 (${errCode(e1)} / ${errCode(e2)})`);
   }
 }
 
@@ -182,7 +187,7 @@ async function hyundaiBizhub(bizNo) {
     return parseJsonLoose(text);
   };
   const sess = new Session();
-  sess.timeout = 2500; // Vercel(해외 리전 포함)에서는 대개 막혀 있어 짧게 기다린 뒤 www로 대체
+  sess.timeout = 8000; // bizhub만 가입일을 준다. 국내에서는 0.1초 안팎이라 넉넉히 기다린다
   let j;
   try {
     j = await call(sess);

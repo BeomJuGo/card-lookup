@@ -131,7 +131,7 @@ async function hyundai(bizNo) {
   try {
     const r = await viaWww;
     // www 경로는 가입일을 주지 않는다 → 이유를 함께 표시
-    if (r.status === 'registered') r.message = `가입일 미표시: 현대 bizhub 조회 실패 (${errCode(e1)})`;
+    if (r.status === 'registered') r.message = '가입일 미표시: 현대 가맹점 사이트가 서버 접속을 막고 있어요. 개인용 확장을 설치하면 가입일이 표시돼요.';
     return r;
   } catch (e2) {
     throw new Error(`현대카드 서버 연결 실패 (${errCode(e1)} / ${errCode(e2)})`);
@@ -187,7 +187,7 @@ async function hyundaiBizhub(bizNo) {
     return parseJsonLoose(text);
   };
   const sess = new Session();
-  sess.timeout = 8000; // bizhub만 가입일을 준다. 국내에서는 0.1초 안팎이라 넉넉히 기다린다
+  sess.timeout = 2500; // bizhub는 클라우드(Vercel 서울 포함) 접속을 막는다. 짧게 기다린 뒤 www로 대체 (가입일은 브라우저 확장이 표시)
   let j;
   try {
     j = await call(sess);
